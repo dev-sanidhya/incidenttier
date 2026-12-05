@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IncidentTier - set the priority of a security incident</title>
+<meta name="description" content="Paste an escalated alert. IncidentTier scores asset criticality, indicators, privileged accounts, data exposure and containment, sets the incident tier (P1 to P4) and drafts the customer notice.">
+<style>
+  :root { --bg:#0e1116; --panel:#161b22; --line:#262d38; --text:#e8ecf3; --muted:#98a2b3; --acc:#4c7dff; --hi:#ff6b6b; --med:#f5a524; --low:#6ea8fe; --ok:#3ddc97; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,"Segoe UI",Helvetica,Arial,sans-serif; line-height:1.5; }
+  .wrap { max-width:1120px; margin:0 auto; padding:28px 20px 60px; }
+  h1 { font-size:28px; margin:0 0 6px; letter-spacing:-0.01em; }
+  .sub { color:var(--muted); margin:0 0 22px; max-width:780px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; align-items:start; }
+  @media (max-width:900px) { .grid { grid-template-columns:1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:18px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.07em; color:var(--muted); margin:0 0 10px; font-weight:500; }
+  label { display:block; font-size:12px; color:var(--muted); margin:12px 0 4px; text-transform:uppercase; letter-spacing:.06em; }
+  label:first-of-type { margin-top:0; }
+  textarea { width:100%; min-height:210px; background:#0b0e13; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:12px; font:12px/1.5 ui-monospace,Menlo,Consolas,monospace; resize:vertical; white-space:pre; }
+  .btns { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+  button { background:var(--acc); color:#fff; border:0; border-radius:8px; padding:9px 14px; font:inherit; font-size:14px; cursor:pointer; }
+  button.ghost { background:transparent; border:1px solid var(--line); color:var(--text); }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; margin-bottom:12px; }
+  .stat { background:#0b0e13; border:1px solid var(--line); border-radius:8px; padding:10px; }
+  .stat b { display:block; font-size:19px; font-weight:600; }
+  .stat span { color:var(--muted); font-size:12px; }
+  .item { border:1px solid var(--line); border-left:3px solid var(--line); border-radius:8px; padding:9px 12px; margin-bottom:8px; font-size:14px; }
+  .item.high { border-left-color:var(--hi); } .item.medium { border-left-color:var(--med); } .item.low { border-left-color:var(--low); } .item.ok { border-left-color:var(--ok); }
+  .item .t { font-weight:600; } .item .d { color:var(--muted); font-size:13px; margin-top:2px; white-space:pre-wrap; }
+  table { width:100%; border-collapse:collapse; font-size:13px; margin-bottom:12px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:500; font-size:12px; }
+  pre { background:#0b0e13; border:1px solid var(--line); border-radius:8px; padding:12px; font:12.5px/1.55 ui-monospace,Menlo,Consolas,monospace; overflow:auto; margin:0 0 10px; white-space:pre-wrap; max-height:340px; }
+  .err { color:#ff8a8a; font-size:13px; margin-top:8px; min-height:18px; }
+  .note { color:var(--muted); font-size:12.5px; margin:10px 0 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>IncidentTier</h1>
+  <p class="sub">An analyst who confirms an incident owns the decisions: how serious it is, when to tell the customer and when to escalate. IncidentTier applies a transparent scoring rule to the facts of an escalated alert (how critical the asset is, which indicators are present, whether a privileged account is involved, what data is exposed, whether containment is complete), sets the tier, says whether to pull in the practice lead, and drafts the customer notice with only the facts established so far. Runs in your browser.</p>
+  <div class="grid">
+    <div class="panel">
+      <h2>Input</h2>
+      <div id="inputs"></div>
+      <div class="err" id="err"></div>
+      <div class="btns"><button id="b-run">Set the tier</button><button id="b-sample" class="ghost">Load sample</button><button id="b-clear" class="ghost">Clear</button><button id="b-copy" class="ghost">Copy result</button></div>
+      <p class="note">The weights are a starting point. Agree them with your practice lead and adjust. The draft notice must be reviewed before it is sent.</p>
+    </div>
+    <div class="panel"><h2>Result</h2><div id="out"></div></div>
+  </div>
+</div>
+<script>
+// CORE START
+var ASSET = { low: 0, medium: 1, high: 2, crown: 3 };
+var IND = { exfil: 3, lateral: 2, priv_esc: 2, c2: 2, malware: 1, phishing_click: 1, brute_force: 0, policy: 0 };
+function score(a) {
+  var s = 0, why = [];
+  s += ASSET[a.assetCriticality] || 0; why.push('asset: ' + (a.assetCriticality || 'unknown'));
+  (a.indicators || []).forEach(function (i) { if (IND[i]) { s += IND[i]; why.push(i.replace('_', ' ') + ' +' + IND[i]); } });
+  if (a.accountPrivileged) { s += 2; why.push('privileged account +2'); }
+  if (a.confirmed) { s += 1; why.push('confirmed +1'); }
+  var sens = (a.dataTypes || []).filter(function (d) { return ['pii', 'phi', 'pci', 'credentials'].indexOf(d) > -1; }).length; if (sens) { s += Math.min(sens, 2); why.push('sensitive data +' + Math.min(sens, 2)); }
+  if (a.containment === 'full') { s -= 1; why.push('fully contained -1'); }
+  return { score: s, why: why };
+}
+function tier(s) { return s >= 8 ? 'P1' : s >= 5 ? 'P2' : s >= 3 ? 'P3' : 'P4'; }
+function notice(a, t) {
+  var facts = [], ind = (a.indicators || []);
+  facts.push('We detected ' + (a.summary || 'suspicious activity') + (a.asset ? ' on ' + a.asset : '') + '.');
+  facts.push(a.confirmed ? 'Our analysts have confirmed this is a genuine security incident.' : 'We are still validating whether this is a genuine incident.');
+  if (ind.indexOf('exfil') > -1) facts.push('There are indications that data may have left the environment. We are working out what.');
+  if (ind.indexOf('exfil') < 0 && (a.dataTypes || []).length) facts.push('The affected system holds ' + a.dataTypes.join(', ') + ' data. We have no evidence yet that it was accessed.');
+  facts.push(a.containment === 'full' ? 'The activity has been contained.' : a.containment === 'partial' ? 'Containment is under way.' : 'Containment actions have not started yet.');
+  return 'Subject: Security incident ' + (a.id || '') + ' (' + t + ')\n\n' + facts.join(' ') + '\n\nWe will update you within ' + (t === 'P1' ? '1 hour' : t === 'P2' ? '4 hours' : 'one business day') + '. Reply to this message with any observations on your side.';
+}
+function assess(a) { var s = score(a), t = tier(s.score); return { tier: t, score: s.score, why: s.why, escalate: t === 'P1' || (t === 'P2' && (a.indicators || []).indexOf('exfil') > -1), notice: notice(a, t) }; }
+function run(inputs) {
+  var a; try { a = JSON.parse(inputs[0]); } catch (e) { return { error: 'The alert must be valid JSON: ' + e.message }; }
+  var r = assess(a);
+  return { stats: [['tier', r.tier], ['score', r.score], ['bring in the practice lead', r.escalate ? 'yes' : 'no']], items: [{ sev: r.tier === 'P1' ? 'high' : r.tier === 'P2' ? 'medium' : 'low', title: 'Why ' + r.tier, text: r.why.join(', ') }], pre: r.notice };
+}
+var SAMPLE_INPUTS = [JSON.stringify({ id: 'INC-2041', summary: 'a service account signing in from two countries and copying files to an external host', asset: 'FIN-FILESRV-02', assetCriticality: 'high', indicators: ['brute_force', 'priv_esc', 'exfil'], accountPrivileged: true, confirmed: true, dataTypes: ['pii', 'credentials'], containment: 'partial' }, null, 1)];
+
+// CORE END
+
+var LABELS = ["Escalated alert (JSON)"];
+function el(id) { return document.getElementById(id); }
+var lastText = '';
+
+function readInputs() { return LABELS.map(function (_, i) { return el('in' + i).value; }); }
+
+function render() {
+  var out = el('out'); out.innerHTML = ''; el('err').textContent = '';
+  var ins = readInputs();
+  if (!ins.some(function (s) { return s.trim(); })) { out.textContent = 'Paste input or load the sample.'; lastText = ''; return; }
+  var r;
+  try { r = run(ins); } catch (e) { el('err').textContent = 'Could not read the input: ' + e.message; return; }
+  if (r.error) { el('err').textContent = r.error; return; }
+  var parts = [];
+  if (r.stats && r.stats.length) {
+    var s = document.createElement('div'); s.className = 'stats';
+    r.stats.forEach(function (x) { var d = document.createElement('div'); d.className = 'stat'; var b = document.createElement('b'); b.textContent = x[1]; var l = document.createElement('span'); l.textContent = x[0]; d.appendChild(b); d.appendChild(l); s.appendChild(d); parts.push(x[0] + ': ' + x[1]); });
+    out.appendChild(s);
+  }
+  if (r.table) {
+    var t = document.createElement('table'), h = document.createElement('tr');
+    r.table.head.forEach(function (x) { var th = document.createElement('th'); th.textContent = x; h.appendChild(th); });
+    t.appendChild(h);
+    r.table.rows.forEach(function (row) { var tr = document.createElement('tr'); row.forEach(function (c) { var td = document.createElement('td'); td.textContent = c; tr.appendChild(td); }); t.appendChild(tr); });
+    out.appendChild(t);
+  }
+  (r.items || []).forEach(function (it) {
+    var d = document.createElement('div'); d.className = 'item ' + (it.sev || ''); var a = document.createElement('div'); a.className = 't'; a.textContent = it.title; d.appendChild(a);
+    if (it.text) { var b = document.createElement('div'); b.className = 'd'; b.textContent = it.text; d.appendChild(b); }
+    out.appendChild(d); parts.push((it.title || '') + (it.text ? ': ' + it.text : ''));
+  });
+  if (r.pre) { var p = document.createElement('pre'); p.textContent = r.pre; out.appendChild(p); parts.push(r.pre); }
+  lastText = parts.join('\n');
+}
+
+(function init() {
+  var box = el('inputs');
+  LABELS.forEach(function (l, i) {
+    var lab = document.createElement('label'); lab.setAttribute('for', 'in' + i); lab.textContent = l;
+    var ta = document.createElement('textarea'); ta.id = 'in' + i; ta.spellcheck = false; ta.value = SAMPLE_INPUTS[i] || '';
+    ta.addEventListener('input', render);
+    box.appendChild(lab); box.appendChild(ta);
+  });
+  el('b-run').addEventListener('click', render);
+  el('b-sample').addEventListener('click', function () { LABELS.forEach(function (_, i) { el('in' + i).value = SAMPLE_INPUTS[i] || ''; }); render(); });
+  el('b-clear').addEventListener('click', function () { LABELS.forEach(function (_, i) { el('in' + i).value = ''; }); render(); });
+  el('b-copy').addEventListener('click', function () { if (lastText && navigator.clipboard) navigator.clipboard.writeText(lastText); });
+  render();
+})();
+</script>
+</body>
+</html>

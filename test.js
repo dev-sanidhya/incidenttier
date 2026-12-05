@@ -1,0 +1,31 @@
+const T=require('./mktest.js')(__dirname);const {ctx}=T;
+const a=JSON.parse(ctx.SAMPLE_INPUTS[0]);
+// asset high 2 + priv_esc 2 + exfil 3 + privileged 2 + confirmed 1 + sensitive 2 = 12
+T.eq('sample score',ctx.score(a).score,12);T.eq('sample tier',ctx.tier(12),'P1');
+T.eq('tier bands',[ctx.tier(0),ctx.tier(2),ctx.tier(3),ctx.tier(4),ctx.tier(5),ctx.tier(7),ctx.tier(8),ctx.tier(20)],['P4','P4','P3','P3','P2','P2','P1','P1']);
+T.eq('asset only',ctx.score({assetCriticality:'crown'}).score,3);T.eq('unknown asset scores zero',ctx.score({assetCriticality:'weird'}).score,0);
+T.eq('brute force alone adds nothing',ctx.score({assetCriticality:'low',indicators:['brute_force']}).score,0);
+T.eq('indicators add up',ctx.score({indicators:['malware','c2','lateral']}).score,5);
+T.eq('unknown indicators are ignored',ctx.score({indicators:['nonsense']}).score,0);
+T.eq('sensitive data is capped at two',ctx.score({dataTypes:['pii','phi','pci','credentials']}).score,2);T.eq('non-sensitive data types add nothing',ctx.score({dataTypes:['logs']}).score,0);
+T.eq('full containment lowers the score',ctx.score({assetCriticality:'high',containment:'full'}).score,1);T.eq('partial containment does not',ctx.score({assetCriticality:'high',containment:'partial'}).score,2);
+T.eq('privileged account',ctx.score({accountPrivileged:true}).score,2);T.eq('confirmation',ctx.score({confirmed:true}).score,1);
+const r=ctx.assess(a);
+T.eq('assessed tier',r.tier,'P1');T.eq('P1 escalates',r.escalate,true);
+T.eq('P2 with exfil escalates',ctx.assess({assetCriticality:'medium',indicators:['exfil','c2'],confirmed:true}).escalate,true);
+T.eq('P2 without exfil does not',ctx.assess({assetCriticality:'high',indicators:['c2','malware'],accountPrivileged:false}).escalate,false);
+T.eq('low severity has no escalation',ctx.assess({assetCriticality:'low'}).escalate,false);
+// the notice states only what is known
+const n=r.notice;
+T.truthy('subject has id and tier',n.indexOf('Subject: Security incident INC-2041 (P1)')===0);
+T.truthy('confirmed incident is stated',n.indexOf('confirmed this is a genuine security incident')>-1);
+T.truthy('exfil is hedged, not asserted',n.indexOf('indications that data may have left')>-1&&n.indexOf('confirmed that data')<0);
+T.truthy('containment status is stated',n.indexOf('Containment is under way')>-1);
+T.truthy('P1 promises an update within an hour',n.indexOf('within 1 hour')>-1);
+T.truthy('unconfirmed incident says so',ctx.notice({confirmed:false},'P3').indexOf('still validating')>-1);
+T.truthy('data at risk without exfil is hedged',ctx.notice({dataTypes:['phi'],indicators:[]},'P3').indexOf('no evidence yet that it was accessed')>-1);
+T.truthy('not contained is said plainly',ctx.notice({},'P4').indexOf('have not started')>-1);
+T.truthy('P4 update window',ctx.notice({},'P4').indexOf('one business day')>-1);
+const out=ctx.run(ctx.SAMPLE_INPUTS);T.eq('three stats',out.stats.length,3);T.eq('tier stat',out.stats[0][1],'P1');T.eq('P1 is high severity',out.items[0].sev,'high');T.truthy('reasons listed',out.items[0].text.indexOf('exfil +3')>-1);T.truthy('notice shown',out.pre.indexOf('Subject:')===0);
+T.truthy('bad json',ctx.run(['{x']).error.indexOf('valid JSON')>-1);
+T.done();
